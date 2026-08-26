@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ video.title }} - Watch Room</title>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f0f12; color: #fff; margin: 0; padding: 20px; }
+        
+        /* Layout Grid */
+        .container { display: flex; gap: 20px; max-width: 1400px; margin: 0 auto; height: 85vh; }
+        .main-stage { flex: 3; display: flex; flex-direction: column; }
+        .side-panel { flex: 1; background: #18181c; border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #2a2a30; }
+
+        /* Video Elements */
+        video { width: 100%; border-radius: 12px; background: #000; max-height: 70vh; }
+        .info-bar { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; }
+        #role-badge { padding: 4px 10px; border-radius: 4px; font-weight: bold; font-size: 0.85em; }
+        .host { background: #e63946; color: white; }
+        .guest { background: #457b9d; color: white; }
+
+        /* Active Users Presence */
+        .presence-bar { padding: 12px; background: #202026; border-bottom: 1px solid #2a2a30; font-size: 0.9em; }
+        .user-chip { display: inline-flex; align-items: center; background: #2a2a32; padding: 4px 8px; border-radius: 12px; margin: 2px; font-size: 0.8em; }
+        .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+        .dot.connected { background: #2ec4b6; }
+        .dot.buffering { background: #ff9f1c; }
+
+        /* Chat Messages */
+        .chat-messages { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+        .msg { background: #222228; padding: 8px 12px; border-radius: 8px; font-size: 0.9em; word-break: break-word; }
+        .msg .username { color: #a0a0b0; font-weight: bold; font-size: 0.8em; display: block; margin-bottom: 2px; }
+        .timestamp-btn { background: #3a3a48; color: #4da6ff; border: none; padding: 2px 6px; border-radius: 4px; font-size: 0.8em; cursor: pointer; margin-right: 4px; }
+        .timestamp-btn:hover { background: #4a4a5a; }
+
+        /* Chat Input */
+        .chat-input-area { padding: 12px; background: #202026; display: flex; gap: 8px; border-top: 1px solid #2a2a30; }
+        .chat-input-area input { flex: 1; background: #121215; border: 1px solid #333; color: white; padding: 8px 12px; border-radius: 6px; }
+        .chat-input-area button { background: #3a86ff; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Left Stage: Video Player -->
+        <div class="main-stage">
+            <h2>{{ video.title }}</h2>
+            <video id="videoPlayer" playsinline preload="auto"></video>
+            <div class="info-bar">
+                <span id="role-badge" class="guest">Guest Mode</span>
+                <span id="status">Connecting...</span>
+            </div>
+        </div>
+
+        <!-- Right Side Panel: User Presence & Live Chat -->
+        <div class="side-panel">
+            <div class="presence-bar">
+                <strong>Active Members:</strong>
+                <div id="userList" style="margin-top: 6px;"></div>
+            </div>
+
+            <div class="chat-messages" id="chatBox"></div>
+
+            <div class="chat-input-area">
+                <input type="text" id="chatInput" placeholder="Send message..." onkeydown="if(event.key==='Enter') sendChat()">
+                <button type="button" onclick="sendChat()">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('videoPlayer');
+        const statusDiv = document.getElementById('status');
+        const roleBadge = document.getElementById('role-badge');
+        const userListDiv = document.getElementById('userList');
+        const chatBox = document.getElementById('chatBox');
+        const chatInput = document.getElementById('chatInput');
+
+        const roomId = "{{ room_id }}";
+        const hlsUrl = "{{ video.hls_file_path }}";
+        let isHost = false;
+
+        // Load HLS Stream
+        if (Hls.isSupported()) {
+            const hls = new Hls();
+            hls.loadSource(hlsUrl);
+            hls.attachMedia(video);
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = hlsUrl;
+        }
+
+        // WebSocket Connection
+        const wsScheme = window.location.protocol === "https:" ? "wss" : "ws";
+        const socket = new WebSocket(`${wsScheme}://${window.location.host}/ws/sync/${roomId}/`);
+
+        let rtt = 0;
+        let isRemoteAction = false;
+
+        socket.onopen = () => {
+            statusDiv.innerText = "Connected";
+            setInterval(() => {
+                if (socket.readyState === WebSocket.OPEN) {
+                    socket.send(JSON.stringify({ 'action': 'ping', 'client_timestamp': Date.now() }));
+                }
+            }, 5000);
+        };
+
+        socket.onmessage = function(e) {
+            const data = JSON.parse(e.data);
+
+            // 1. Dynamic Role Assignment
+            if (data.action === 'assign_role') {
+                isHost = data.is_host;
+                if (isHost) {
+                    video.controls = true;
+                    roleBadge.className = "host";
+                    roleBadge.innerText = "Host Mode";
+                } else {
+                    video.controls = false;
+                    roleBadge.className = "guest";
+                    roleBadge.innerText = "Guest Mode (Synced to Host)";
+                }
+                return;
+            }
+
+            if (data.action === 'pong') {
+                rtt = (Date.now() - data.client_timestamp) / 1000;
+                return;
+            }
+
+            // 2. Render Member List
+            if (data.action === 'presence_update') {
+                userListDiv.innerHTML = data.users.map(u => 
+                    `<span class="user-chip"><span class="dot ${u.status}"></span>${u.username} ${u.is_host ? '(Host)' : ''}</span>`
+                ).join('');
+                return;
+            }
+
+            // 3. Render Incoming Chat Messages
+            if (data.action === 'chat_message') {
+                const msgDiv = document.createElement('div');
+                msgDiv.className = 'msg';
+                let timeTagHtml = data.timestamp_tag ? `<button type="button" class="timestamp-btn" onclick="jumpToTime('${data.timestamp_tag}')">▶ ${data.timestamp_tag}</button>` : '';
+                msgDiv.innerHTML = `<span class="username">${escapeHtml(data.username)}</span>${timeTagHtml}${escapeHtml(data.message)}`;
+                chatBox.appendChild(msgDiv);
+                chatBox.scrollTop = chatBox.scrollHeight;
+                return;
+            }
+
+            // 4. Handle Sync Commands
+            if (isHost) return;
+
+            isRemoteAction = true;
+            const targetTime = data.time + (rtt / 2);
+
+            if (data.action === 'play') {
+                video.currentTime = targetTime;
+                video.play().catch(err => console.log("Autoplay blocked:", err));
+            } else if (data.action === 'pause') {
+                video.pause();
+                video.currentTime = targetTime;
+            } else if (data.action === 'seek') {
+                video.currentTime = targetTime;
+            }
+
+            setTimeout(() => { isRemoteAction = false; }, 300);
+        };
+
+        // Host Actions
+        video.onplay = () => {
+            if (isHost && !isRemoteAction) socket.send(JSON.stringify({ 'action': 'play', 'time': video.currentTime }));
+        };
+        video.onpause = () => {
+            if (isHost && !isRemoteAction) socket.send(JSON.stringify({ 'action': 'pause', 'time': video.currentTime }));
+        };
+        video.onseeked = () => {
+            if (isHost && !isRemoteAction) socket.send(JSON.stringify({ 'action': 'seek', 'time': video.currentTime }));
+        };
+
+        // Chat Helper Functions
+        function formatTime(seconds) {
+            if (isNaN(seconds)) return "00:00";
+            const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+            const s = Math.floor(seconds % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        function sendChat() {
+            const text = chatInput.value.trim();
+            if (!text) return;
+
+            if (socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({
+                    'action': 'chat_message',
+                    'message': text,
+                    'timestamp_tag': formatTime(video.currentTime)
+                }));
+                chatInput.value = '';
+            }
+        }
+
+        function jumpToTime(timeStr) {
+            const parts = timeStr.split(':');
+            if (parts.length === 2) {
+                const seconds = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
+                video.currentTime = seconds;
+            }
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.innerText = text;
+            return div.innerHTML;
+        }
+    </script>
+</body> 
+</html>

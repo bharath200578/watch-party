@@ -1,0 +1,11 @@
+# Ignore local video uploads & processed HLS files
+media/
+media/raw_videos/*
+media/hls/*
+
+# Ignore local database
+db.sqlite3
+
+# Ignore virtual environment
+venv/
+__pycache__/

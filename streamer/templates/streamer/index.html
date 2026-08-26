@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Watch Party - Home</title>
+    <style>
+        body { font-family: sans-serif; margin: 40px; background: #121212; color: #fff; }
+        .card { background: #1e1e1e; padding: 20px; border-radius: 8px; margin-bottom: 20px; max-width: 500px; }
+        input, button { display: block; margin: 10px 0; width: 100%; padding: 8px; }
+        button { background: #007bff; color: white; border: none; cursor: pointer; border-radius: 4px;}
+        a { color: #4da6ff; }
+    </style>
+</head>
+<body>
+    <h1>Watch Party Generator</h1>
+    <div class="card">
+        <h3>Create a Watch Room</h3>
+        <form method="POST" enctype="multipart/form-data">
+            {% csrf_token %}
+            <input type="text" name="title" placeholder="Video Title" required>
+            <p><strong>Option A: Upload File</strong></p>
+            <input type="file" name="video_file" accept="video/mp4,video/mkv">
+            <p><strong>Option B: Or Direct Video URL</strong></p>
+            <input type="url" name="video_url" placeholder="https://example.com/video.mp4">
+            <button type="submit">Process & Create Room</button>
+        </form>
+    </div>
+
+    <h3>Existing Rooms</h3>
+    <ul>
+        {% for v in videos %}
+            <li><a href="{% url 'room' v.id %}">{{ v.title }}</a></li>
+        {% empty %}
+            <li>No videos uploaded yet.</li>
+        {% endfor %}
+    </ul>
+</body>
+</html>
