@@ -26,7 +26,12 @@ SECRET_KEY = 'django-insecure-zf7l@%+@b4oimv(+im&yf+o0y)hzs0g*!yvv2+klt=_%u3n(rt
 DEBUG = True
 
 ALLOWED_HOSTS = ['*']
-
+# watchparty/settings.py
+# Add your live HTTPS Render domain here
+CSRF_TRUSTED_ORIGINS = [
+    'https://watch-party-7c5a.onrender.com',
+    'https://*.onrender.com',  # Allows any wildcard render subdomain
+]
 
 # Application definition
 
