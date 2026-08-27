@@ -1,5 +1,5 @@
-# Use official Python base image
-FROM python:3.11-slim
+# Use Python base image
+FROM python:3.12-slim
 
 # Install system dependencies (FFmpeg for video processing)
 RUN apt-get update && apt-get install -y \
@@ -16,10 +16,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy project files
 COPY . .
 
-# Collect static files and prepare media directories
-RUN mkdir -p media/raw_videos media/hls
+# Create necessary directories
+RUN mkdir -p media/raw_videos media/hls staticfiles
+
+# Collect static files
 RUN python manage.py collectstatic --noinput || true
 
-# Expose port and run Daphne (ASGI server for WebSockets)
+# Expose port 8000
 EXPOSE 8000
-CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "watchparty.asgi:application"]
+
+# Run migrations automatically BEFORE starting Daphne server
+CMD ["sh", "-c", "python manage.py migrate && daphne -b 0.0.0.0 -p 8000 watchparty.asgi:application"]
